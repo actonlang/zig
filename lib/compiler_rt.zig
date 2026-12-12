@@ -161,11 +161,7 @@ comptime {
                 symbol(&memset, "memset");
         }
         _ = @import("compiler_rt/memmove.zig");
-        // Prefer libc's optimized comparison when it provides one.
-        // Zig's bundled musl gets memcmp from compiler-rt.
-        if (!builtin.link_libc or builtin.target.isMuslLibC())
-            symbol(&memcmp, "memcmp");
-        symbol(&bcmp, "bcmp");
+        _ = @import("compiler_rt/memcmp.zig");
         _ = @import("compiler_rt/ssp.zig");
         symbol(&strlen, "strlen");
         symbol(&wcslen, "wcslen");
@@ -188,30 +184,6 @@ fn strlen(s: [*:0]const c_char) callconv(.c) usize {
 
 fn wcslen(s: [*:0]const std.c.wchar_t) callconv(.c) usize {
     return std.mem.len(s);
-}
-
-fn memcmp(vl: [*]const u8, vr: [*]const u8, n: usize) callconv(.c) c_int {
-    var i: usize = 0;
-    while (i < n) : (i += 1) {
-        const compared = @as(c_int, vl[i]) -% @as(c_int, vr[i]);
-        if (compared != 0) return compared;
-    }
-    return 0;
-}
-
-test "memcmp" {
-    const arr0 = &[_]u8{ 1, 1, 1 };
-    const arr1 = &[_]u8{ 1, 1, 1 };
-    const arr2 = &[_]u8{ 1, 0, 1 };
-    const arr3 = &[_]u8{ 1, 2, 1 };
-    const arr4 = &[_]u8{ 1, 0xff, 1 };
-
-    try std.testing.expect(memcmp(arr0, arr1, 3) == 0);
-    try std.testing.expect(memcmp(arr0, arr2, 3) > 0);
-    try std.testing.expect(memcmp(arr0, arr3, 3) < 0);
-
-    try std.testing.expect(memcmp(arr0, arr4, 3) < 0);
-    try std.testing.expect(memcmp(arr4, arr0, 3) > 0);
 }
 
 pub const PreferredLoadStoreElement = element: {
@@ -670,30 +642,6 @@ pub const memset = if (builtin.optimize == .small)
     smallMemset
 else
     fastMemset;
-
-pub fn bcmp(vl: [*]allowzero const u8, vr: [*]allowzero const u8, n: usize) callconv(.c) c_int {
-    @setRuntimeSafety(false);
-
-    var index: usize = 0;
-    while (index != n) : (index += 1) {
-        if (vl[index] != vr[index]) {
-            return 1;
-        }
-    }
-
-    return 0;
-}
-
-test "bcmp" {
-    const base_arr = &[_]u8{ 1, 1, 1 };
-    const arr1 = &[_]u8{ 1, 1, 1 };
-    const arr2 = &[_]u8{ 1, 0, 1 };
-    const arr3 = &[_]u8{ 1, 2, 1 };
-
-    try std.testing.expect(bcmp(base_arr[0..], arr1[0..], base_arr.len) == 0);
-    try std.testing.expect(bcmp(base_arr[0..], arr2[0..], base_arr.len) != 0);
-    try std.testing.expect(bcmp(base_arr[0..], arr3[0..], base_arr.len) != 0);
-}
 
 test {
     _ = @import("compiler_rt/negsi2_test.zig");
