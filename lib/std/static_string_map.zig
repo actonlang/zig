@@ -74,10 +74,7 @@ pub fn StaticStringMapWithEql(
                 if (kvs_list.len == 0)
                     return self;
 
-                // Since the KVs are sorted, a linearly-growing bound will never
-                // be sufficient for extreme cases. So we grow proportional to
-                // N*log2(N).
-                @setEvalBranchQuota(10 * kvs_list.len * std.math.log2_int_ceil(usize, kvs_list.len));
+                @setEvalBranchQuota(sortEvalBranchQuota(kvs_list.len));
 
                 var sorted_keys: [kvs_list.len][]const u8 = undefined;
                 var sorted_vals: [kvs_list.len]V = undefined;
@@ -91,6 +88,9 @@ pub fn StaticStringMapWithEql(
                     .len = @intCast(kvs_list.len),
                 };
 
+                // initLenIndexes takes a backwards branch for every length up
+                // to the longest key.
+                @setEvalBranchQuota(sortEvalBranchQuota(kvs_list.len) + self.max_len);
                 var len_indexes: [self.max_len + 1]u32 = undefined;
                 self.initLenIndexes(&len_indexes);
                 const final_len_indexes = len_indexes;
@@ -110,10 +110,7 @@ pub fn StaticStringMapWithEql(
                 const field_names = @typeInfo(V).@"enum".field_names;
                 if (field_names.len == 0) return self;
 
-                // Since the KVs are sorted, a linearly-growing bound will never
-                // be sufficient for extreme cases. So we grow proportional to
-                // N*log2(N).
-                @setEvalBranchQuota(10 * field_names.len * std.math.log2_int_ceil(usize, field_names.len));
+                @setEvalBranchQuota(sortEvalBranchQuota(field_names.len));
 
                 var sorted_keys: [field_names.len][]const u8 = field_names[0..field_names.len].*;
                 var sorted_vals: [field_names.len]V = undefined;
@@ -137,6 +134,9 @@ pub fn StaticStringMapWithEql(
                     .len = @intCast(field_names.len),
                 };
 
+                // initLenIndexes takes a backwards branch for every length up
+                // to the longest key.
+                @setEvalBranchQuota(sortEvalBranchQuota(field_names.len) + self.max_len);
                 var len_indexes: [self.max_len + 1]u32 = undefined;
                 self.initLenIndexes(&len_indexes);
                 const final_len_indexes = len_indexes;
@@ -182,6 +182,16 @@ pub fn StaticStringMapWithEql(
             allocator.free(self.kvs.keys[0..self.kvs.len]);
             allocator.free(self.kvs.values[0..self.kvs.len]);
             allocator.destroy(self.kvs);
+        }
+
+        /// Returns a comptime branch quota for sorting `n` keys by length:
+        /// the default quota of 1000 for the code around the sort, plus the
+        /// sort itself. The sort grows proportional to N*log2(N), except that
+        /// std.sort sorts up to 24 elements with an insertion sort, which
+        /// takes about 5 backwards branches for every pair of keys that is
+        /// out of order.
+        fn sortEvalBranchQuota(n: usize) usize {
+            return 1000 + 10 * n * std.math.log2_int_ceil(usize, n) + 3 * n * @min(n, 24);
         }
 
         const SortContext = struct {
@@ -612,6 +622,32 @@ test "sorting kvs doesn't exceed eval branch quota" {
     try testing.expectEqual(1, TypeToByteSizeLUT.get("t1"));
 }
 
+/// Returns a key of `len` 'x' bytes.
+fn testKey(comptime len: usize) []const u8 {
+    const key: [len]u8 = @splat('x');
+    return &key;
+}
+
+test "sorting keys that come longest first doesn't exceed eval branch quota" {
+    // Up to 24 keys are sorted with an insertion sort, and this order makes
+    // it swap every pair of keys.
+    const kvs = comptime kvs: {
+        var kvs: [24]struct { []const u8, usize } = undefined;
+        for (&kvs, 0..) |*kv, i| kv.* = .{ testKey(24 - i), 24 - i };
+        break :kvs kvs;
+    };
+    const map = StaticStringMap(usize).initComptime(kvs);
+    try testing.expectEqual(24, map.get(testKey(24)));
+    try testing.expectEqual(1, map.get(testKey(1)));
+    try testing.expectEqual(null, map.get(""));
+}
+
+test "indexing a long key doesn't exceed eval branch quota" {
+    const map = StaticStringMap(void).initComptime(.{.{testKey(2000)}});
+    try testing.expect(map.has(testKey(2000)));
+    try testing.expect(!map.has(testKey(1999)));
+}
+
 test "initEnum" {
     const UnsortedEnum = enum { BB, A, CCC, DDD };
     const map = StaticStringMap(UnsortedEnum).initEnum();
@@ -622,4 +658,16 @@ test "initEnum" {
     try testing.expectEqual(.CCC, map.get("CCC"));
     try testing.expectEqual(.DDD, map.get("DDD"));
     try testing.expectEqual(null, map.getIndex("F"));
+}
+
+test "initEnum with tag names that come longest first" {
+    const E = @Enum(u8, .exhaustive, names: {
+        var names: [24][]const u8 = undefined;
+        for (&names, 0..) |*name, i| name.* = testKey(24 - i);
+        break :names &names;
+    }, &std.simd.iota(u8, 24));
+    const map = StaticStringMap(E).initEnum();
+    try testing.expectEqual(@field(E, testKey(24)), map.get(testKey(24)));
+    try testing.expectEqual(@field(E, testKey(1)), map.get(testKey(1)));
+    try testing.expectEqual(null, map.get(""));
 }
