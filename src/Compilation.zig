@@ -1848,7 +1848,9 @@ pub fn create(gpa: Allocator, arena: Allocator, io: Io, diag: *CreateDiagnostic,
             if (target.ofmt == .c) break :s .none;
             if (!link_libc or !is_exe_or_dyn_lib) break :s .none;
             if (!target_util.wantsZigC(target, options.config.link_mode)) break :s .none;
-            if (have_zcu) break :s .zcu;
+            // On COFF, zigc must not be compiled to bitcode (see `buildLibZigC`), so it
+            // can be part of the ZCU only when the ZCU is not.
+            if (have_zcu and (target.ofmt != .coff or options.config.lto == .none)) break :s .zcu;
             break :s .lib;
         };
 
@@ -5490,7 +5492,13 @@ fn buildLibZigC(comp: *Compilation, prog_node: std.Progress.Node) void {
         .static,
         .libzigc,
         prog_node,
-        .{},
+        .{
+            // Each export of zigc is a weak alias of an internal global. In the
+            // symbol table of a COFF bitcode file, a weak alias is a weak external
+            // whose fallback is its aliasee. An internal global is not in that
+            // table, so LLD finds no fallback and leaves the exports undefined.
+            .allow_lto = comp.getTarget().ofmt != .coff,
+        },
         &comp.zigc_static_lib,
     ) catch |err| switch (err) {
         error.AlreadyReported => return,
