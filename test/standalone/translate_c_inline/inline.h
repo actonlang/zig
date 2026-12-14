@@ -54,3 +54,15 @@ static inline double lane_sum(vec4 v) {
         sum += v[i];
     return sum + v[0];
 }
+
+static inline long long cast_unsigned_long(unsigned long n) {
+    return (long long)n;
+}
+
+static inline long long return_unsigned_long(unsigned long n) {
+    return n;
+}
+
+static inline long return_unsigned_int(unsigned int n) {
+    return n;
+}

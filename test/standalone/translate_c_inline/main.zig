@@ -19,3 +19,13 @@ test "a vector at a runtime index" {
     try std.testing.expectEqual(3.5, c.lane(v, i));
     try std.testing.expectEqual(13.5, c.lane_sum(v));
 }
+
+test "an unsigned integer to a signed type of the same width" {
+    // unsigned long and long long have the same width on LP64 targets
+    const max = std.math.maxInt(c_ulong);
+    const expected: c_longlong = if (@bitSizeOf(c_ulong) == @bitSizeOf(c_longlong)) -1 else max;
+    try std.testing.expectEqual(expected, c.cast_unsigned_long(max));
+    try std.testing.expectEqual(expected, c.return_unsigned_long(max));
+    try std.testing.expectEqual(5, c.cast_unsigned_long(5));
+    try std.testing.expectEqual(5, c.return_unsigned_int(5));
+}

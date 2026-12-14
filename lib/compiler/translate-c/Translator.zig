@@ -2757,7 +2757,10 @@ fn transCastExpr(
 fn transIntCast(t: *Translator, operand: ZigNode, src_qt: QualType, dest_qt: QualType) !ZigNode {
     const src_dest_order = src_qt.intRankOrder(dest_qt, t.comp);
     const different_sign = t.signedness(src_qt) != t.signedness(dest_qt);
-    const needs_bitcast = different_sign and !(t.signedness(src_qt) == .unsigned and src_dest_order == .lt);
+    // An unsigned integer coerces only to a signed type with more bits. Rank
+    // does not tell: unsigned long and long long have the same width on LP64.
+    const widens = src_qt.bitSizeof(t.comp) < dest_qt.bitSizeof(t.comp);
+    const needs_bitcast = different_sign and !(t.signedness(src_qt) == .unsigned and widens);
 
     var casted = operand;
     if (casted.isBoolRes()) {
