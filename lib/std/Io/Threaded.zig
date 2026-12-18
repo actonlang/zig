@@ -7298,14 +7298,14 @@ fn fileHardLink(
 
     switch (native_os) {
         else => return error.OperationUnsupported,
-        .freebsd, .linux => {
+        .freebsd, .linux => fallback: {
             const flags: u32 = if (options.follow_symlinks)
                 posix.AT.SYMLINK_FOLLOW | posix.AT.EMPTY_PATH
             else
                 posix.AT.EMPTY_PATH;
 
             return linkat(file.handle, "", new_dir.handle, new_sub_path_posix, flags) catch |err| switch (err) {
-                error.FileNotFound => {},
+                error.FileNotFound => break :fallback,
                 else => |e| return e,
             };
         },
