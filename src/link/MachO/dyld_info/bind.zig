@@ -174,13 +174,16 @@ pub const Bind = struct {
         var i: usize = 0;
         while (i < entries.len) : (i += 1) {
             const current = entries[i];
-            if (target == null or !target.?.eql(current.target)) {
+            const new_target = target == null or !target.?.eql(current.target);
+            if (new_target or current.addend != addend) {
                 switch (state) {
                     .start => {},
                     .bind_single => try doBind(writer),
                     .bind_times_skip => try doBindTimesSkip(count, skip, writer),
                 }
                 state = .start;
+            }
+            if (new_target) {
                 target = current.target;
 
                 const sym = current.target.getSymbol(ctx).?;
@@ -200,11 +203,10 @@ pub const Bind = struct {
                 try setSymbol(name, flags, writer);
                 try setTypePointer(writer);
                 try setDylibOrdinal(ordinal, writer);
-
-                if (current.addend != addend) {
-                    addend = current.addend;
-                    try setAddend(addend, writer);
-                }
+            }
+            if (current.addend != addend) {
+                addend = current.addend;
+                try setAddend(addend, writer);
             }
 
             log.debug("{x}, {d}, {x}, {x}, {s}", .{ offset, count, skip, addend, @tagName(state) });
@@ -429,13 +431,16 @@ pub const WeakBind = struct {
         var i: usize = 0;
         while (i < entries.len) : (i += 1) {
             const current = entries[i];
-            if (target == null or !target.?.eql(current.target)) {
+            const new_target = target == null or !target.?.eql(current.target);
+            if (new_target or current.addend != addend) {
                 switch (state) {
                     .start => {},
                     .bind_single => try doBind(writer),
                     .bind_times_skip => try doBindTimesSkip(count, skip, writer),
                 }
                 state = .start;
+            }
+            if (new_target) {
                 target = current.target;
 
                 const sym = current.target.getSymbol(ctx).?;
@@ -444,11 +449,10 @@ pub const WeakBind = struct {
 
                 try setSymbol(name, flags, writer);
                 try setTypePointer(writer);
-
-                if (current.addend != addend) {
-                    addend = current.addend;
-                    try setAddend(addend, writer);
-                }
+            }
+            if (current.addend != addend) {
+                addend = current.addend;
+                try setAddend(addend, writer);
             }
 
             log.debug("{x}, {d}, {x}, {x}, {s}", .{ offset, count, skip, addend, @tagName(state) });
