@@ -3367,6 +3367,19 @@ fn transArrayAccess(t: *Translator, scope: *Scope, array_access: Node.ArrayAcces
         break :index index;
     };
 
+    // Zig indexes a vector only at a comptime-known index, as a C constant
+    // index is. At any other index, read the array that the vector coerces to.
+    if (opt_base == null and t.tree.value_map.get(array_access.index) == null) {
+        if (base.qt(t.tree).get(t.comp, .vector)) |vector_ty| {
+            const elem_type = try t.transType(scope, vector_ty.elem, base.tok(t.tree));
+            const array_type = try ZigTag.array_type.create(t.arena, .{ .len = vector_ty.len, .elem_type = elem_type });
+            return ZigTag.array_access.create(t.arena, .{
+                .lhs = try ZigTag.as.create(t.arena, .{ .lhs = array_type, .rhs = base_node }),
+                .rhs = index,
+            });
+        }
+    }
+
     return ZigTag.array_access.create(t.arena, .{
         .lhs = base_node,
         .rhs = index,

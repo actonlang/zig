@@ -43,3 +43,14 @@ static inline int publish(int *slot, int value) {
     __asm__ __volatile__("" ::: "memory");
     return *slot;
 }
+
+static inline double lane(vec4 v, int i) {
+    return v[i];
+}
+
+static inline double lane_sum(vec4 v) {
+    double sum = 0;
+    for (int i = 0; i < 4; i++)
+        sum += v[i];
+    return sum + v[0];
+}
