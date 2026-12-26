@@ -15,6 +15,9 @@
         .macho_incremental_inputs = .{
             .path = "macho_incremental_inputs",
         },
+        .translate_c_inline = .{
+            .path = "translate_c_inline",
+        },
         .c_include_cache = .{
             .path = "c_include_cache",
         },

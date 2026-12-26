@@ -25,6 +25,38 @@ fn makeNan(comptime T: type, str: []const u8) T {
     return @bitCast(@as(UnsignedSameSize, bits) | @as(UnsignedSameSize, @bitCast(std.math.nan(T))));
 }
 
+/// The class of a type that __builtin_classify_type gives, numbered as GCC
+/// numbers them (enum type_class in GCC's typeclass.h) and classified as
+/// Clang classifies C types: every integer type, char and enum types among
+/// them, is an integer, an array or a function is the pointer it decays to,
+/// and _Atomic T is T.
+fn classifyType(qt: QualType, p: *Parser) i64 {
+    const void_class = 0;
+    const integer_class = 1;
+    const boolean_class = 4;
+    const pointer_class = 5;
+    const real_class = 8;
+    const complex_class = 9;
+    const record_class = 12;
+    const union_class = 13;
+    const bitint_class = 18;
+    const vector_class = 19;
+    return switch (qt.base(p.comp).type) {
+        .void => void_class,
+        .bool => boolean_class,
+        .int, .@"enum" => integer_class,
+        .float, .storage_float => real_class,
+        .complex => complex_class,
+        .bit_int => bitint_class,
+        .atomic => |child| classifyType(child, p),
+        .nullptr_t, .block, .func, .pointer, .array => pointer_class,
+        .vector => vector_class,
+        .@"struct" => record_class,
+        .@"union" => union_class,
+        .typeof, .typedef => unreachable,
+    };
+}
+
 pub fn eval(expanded: Builtins.Expanded, p: *Parser, args: []const Tree.Node.Index) !Value {
     if (!expanded.attributes.const_evaluable) return .{};
     switch (expanded.tag) {
@@ -62,6 +94,10 @@ pub fn eval(expanded: Builtins.Expanded, p: *Parser, args: []const Tree.Node.Ind
                     .positive => return Value.one,
                     .negative => return Value.int(@as(i64, -1), p.comp),
                 }
+            },
+            .__builtin_classify_type => {
+                assert(args.len == 1);
+                return Value.int(classifyType(args[0].qt(&p.tree), p), p.comp);
             },
             .__builtin_isnan => blk: {
                 assert(args.len == 1);
