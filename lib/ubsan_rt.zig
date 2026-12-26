@@ -628,14 +628,23 @@ fn floatCastOverflow(
     }
 }
 
+// A dynamic library that has the handlers in its own Zig code exports them, so
+// that a program that loads it can do without its own, see `bundle_ubsan_rt`
+// of `std.Build.Step.Compile`. They are strong there, since the linker makes
+// weak functions local on macOS. Everywhere else they are hidden.
+const in_dynamic_library = builtin.output_mode == .Lib and builtin.link_mode == .dynamic and
+    builtin.object_format != .coff;
+const linkage: std.builtin.GlobalLinkage = if (in_dynamic_library) .strong else .weak;
+const visibility: std.builtin.SymbolVisibility = if (in_dynamic_library) .default else .hidden;
+
 fn exportHandler(
     handler: anytype,
     comptime sym_name: []const u8,
 ) void {
     @export(handler, .{
         .name = "__ubsan_handle_" ++ sym_name,
-        .linkage = .weak,
-        .visibility = .hidden,
+        .linkage = linkage,
+        .visibility = visibility,
     });
 }
 
@@ -646,13 +655,13 @@ fn exportHandlerWithAbort(
 ) void {
     @export(handler, .{
         .name = "__ubsan_handle_" ++ sym_name,
-        .linkage = .weak,
-        .visibility = .hidden,
+        .linkage = linkage,
+        .visibility = visibility,
     });
     @export(abort_handler, .{
         .name = "__ubsan_handle_" ++ sym_name ++ "_abort",
-        .linkage = .weak,
-        .visibility = .hidden,
+        .linkage = linkage,
+        .visibility = visibility,
     });
 }
 

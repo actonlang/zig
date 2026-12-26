@@ -39,6 +39,9 @@
         .shared_library_pointers = .{
             .path = "shared_library_pointers",
         },
+        .shared_library_ubsan = .{
+            .path = "shared_library_ubsan",
+        },
         .mix_o_files = .{
             .path = "mix_o_files",
         },
