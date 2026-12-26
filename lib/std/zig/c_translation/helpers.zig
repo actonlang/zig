@@ -143,6 +143,13 @@ pub fn shuffleVectorIndex(comptime this_index: c_int, comptime source_vector_len
     return ~@as(i32, @intCast(b_index));
 }
 
+/// A C asm statement with an empty template, no operands and no clobber but
+/// memory: a compiler barrier, which keeps the compiler from moving memory
+/// accesses across it.
+pub inline fn memoryBarrier() void {
+    asm volatile ("" ::: .{ .memory = true });
+}
+
 /// C `%` operator for signed integers
 /// C standard states: "If the quotient a/b is representable, the expression (a/b)*b + a%b shall equal a"
 /// The quotient is not representable if denominator is zero, or if numerator is the minimum integer for

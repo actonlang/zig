@@ -1124,6 +1124,29 @@ fn transStaticAssert(t: *Translator, scope: *Scope, static_assert: Node.StaticAs
     try scope.appendNode(assert_node);
 }
 
+/// Whether an asm statement is a compiler barrier: an empty template, no
+/// operands or labels, and no clobber but memory
+fn isMemoryBarrier(t: *Translator, asm_stmt: Node.AsmStmt) bool {
+    if (asm_stmt.outputs.len != 0 or asm_stmt.inputs.len != 0 or asm_stmt.labels.len != 0) return false;
+    if (t.stringBytes(asm_stmt.asm_str)) |template| {
+        if (template.len != 0) return false;
+    } else return false;
+    var memory = false;
+    for (asm_stmt.clobbers) |clobber| {
+        const name = t.stringBytes(clobber) orelse return false;
+        if (!std.mem.eql(u8, name, "memory")) return false;
+        memory = true;
+    }
+    return memory;
+}
+
+/// The bytes of a string literal node, without its terminating NUL
+fn stringBytes(t: *Translator, node: Node.Index) ?[]const u8 {
+    const value = t.tree.value_map.get(node) orelse return null;
+    const bytes = t.comp.interner.get(value.ref()).bytes;
+    return if (bytes.len != 0 and bytes[bytes.len - 1] == 0) bytes[0 .. bytes.len - 1] else bytes;
+}
+
 fn transGlobalAsm(t: *Translator, scope: *Scope, global_asm: Node.GlobalAsm) Error!void {
     const asm_string = t.tree.value_map.get(global_asm.asm_str).?;
     const bytes = t.comp.interner.get(asm_string.ref()).bytes;
@@ -1685,7 +1708,8 @@ fn transStmt(t: *Translator, scope: *Scope, stmt: Node.Index) TransError!ZigNode
         .goto_stmt, .computed_goto_stmt, .labeled_stmt => {
             return t.fail(error.UnsupportedTranslation, stmt.tok(t.tree), "TODO goto", .{});
         },
-        .asm_stmt => {
+        .asm_stmt => |asm_stmt| {
+            if (t.isMemoryBarrier(asm_stmt)) return t.createHelperCallNode(.memoryBarrier, &.{});
             return t.fail(error.UnsupportedTranslation, stmt.tok(t.tree), "TODO asm stmt", .{});
         },
         .codegen_diagnostic => {

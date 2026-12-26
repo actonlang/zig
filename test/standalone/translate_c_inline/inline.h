@@ -33,3 +33,13 @@ _Static_assert(CLASS_OF(in) == 12, "a struct is a record");
 _Static_assert(CLASS_OF(u) == 13, "a union is a union");
 _Static_assert(CLASS_OF(lanes) == 19, "a vector is a vector");
 _Static_assert(CLASS_OF(fn) == 5, "a function pointer is a pointer");
+
+// A C compiler emits no symbol for a static inline function, so Zig code
+// that calls one calls the translation of its body.
+
+static inline int publish(int *slot, int value) {
+    __asm__ __volatile__("" : : : "memory");
+    *slot = value;
+    __asm__ __volatile__("" ::: "memory");
+    return *slot;
+}
