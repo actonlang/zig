@@ -2503,6 +2503,10 @@ fn airDbgEmptyStmt(self: *FuncGen, inst: Air.Inst.Index) Allocator.Error!Builder
 }
 
 fn airDbgVarPtr(self: *FuncGen, inst: Air.Inst.Index) Allocator.Error!Builder.Value {
+    // The variable of an inline function whose module has debug info, in a
+    // function whose module has none
+    if (self.wip.strip) return .none;
+
     const o = self.object;
     const pt = self.pt;
     const zcu = o.zcu;
@@ -2537,6 +2541,10 @@ fn airDbgVarPtr(self: *FuncGen, inst: Air.Inst.Index) Allocator.Error!Builder.Va
 }
 
 fn airDbgVarVal(self: *FuncGen, inst: Air.Inst.Index, is_arg: bool) Allocator.Error!Builder.Value {
+    // The variable of an inline function whose module has debug info, in a
+    // function whose module has none
+    if (self.wip.strip) return .none;
+
     const o = self.object;
     const pt = self.pt;
     const zcu = o.zcu;

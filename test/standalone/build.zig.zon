@@ -42,6 +42,9 @@
         .shared_library_ubsan = .{
             .path = "shared_library_ubsan",
         },
+        .inline_into_stripped = .{
+            .path = "inline_into_stripped",
+        },
         .mix_o_files = .{
             .path = "mix_o_files",
         },
