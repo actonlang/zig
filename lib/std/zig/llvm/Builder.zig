@@ -14052,7 +14052,13 @@ fn metadataSimpleAssumeCapacity(self: *Builder, tag: Metadata.Tag, value: anytyp
 
 fn metadataDistinctAssumeCapacity(self: *Builder, tag: Metadata.Tag, value: anytype) Metadata {
     const index = self.metadata_items.len;
-    _ = self.metadata_map.entries.addOneAssumeCapacity();
+    // No lookup finds a distinct node, but the map places every entry by its
+    // hash when it grows.
+    self.metadata_map.entries.appendAssumeCapacity(.{
+        .key = {},
+        .value = {},
+        .hash = std.hash.int(@as(u32, @intCast(index))),
+    });
     self.metadata_items.appendAssumeCapacity(.{
         .tag = tag,
         .data = self.addMetadataExtraAssumeCapacity(value),
