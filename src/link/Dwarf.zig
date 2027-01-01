@@ -3515,7 +3515,7 @@ fn updateConstInner(dwarf: *Dwarf, pt: Zcu.PerThread, debug_const_index: link.Co
 
     const diw = &wip_nav.debug_info.writer;
     var big_int_space: Value.BigIntSpace = undefined;
-    switch (value_ip_key) {
+    value: switch (value_ip_key) {
         .func => unreachable, // handled above
         .@"extern" => unreachable, // handled above
         .spirv_type => unreachable,
@@ -3602,6 +3602,13 @@ fn updateConstInner(dwarf: *Dwarf, pt: Zcu.PerThread, debug_const_index: link.Co
         .opt_type => |opt_child_type_index| {
             const opt_child_type: Type = .fromInterned(opt_child_type_index);
             const opt_repr = optRepr(opt_child_type, zcu);
+            if (opt_repr == .pointer) {
+                // A pointer for gdb and lldb too, as in code from LLVM.
+                try wip_nav.abbrevCode(.optional_pointer_type);
+                try wip_nav.strpFmt("{f}", .{val.toType().fmt(zcu)});
+                try wip_nav.refType(opt_child_type);
+                break :value;
+            }
             try wip_nav.abbrevCode(.generated_union_type);
             try wip_nav.strpFmt("{f}", .{val.toType().fmt(zcu)});
             try diw.writeUleb128(val.toType().abiSize(zcu));
@@ -3613,7 +3620,8 @@ fn updateConstInner(dwarf: *Dwarf, pt: Zcu.PerThread, debug_const_index: link.Co
                     try wip_nav.refType(.null);
                     try diw.writeUleb128(0);
                 },
-                .unpacked, .error_set, .pointer => {
+                .pointer => unreachable, // handled above
+                .unpacked, .error_set => {
                     try wip_nav.abbrevCode(.tagged_union);
                     try wip_nav.infoSectionOffset(
                         .debug_info,
@@ -3625,7 +3633,7 @@ fn updateConstInner(dwarf: *Dwarf, pt: Zcu.PerThread, debug_const_index: link.Co
                         try wip_nav.abbrevCode(.generated_field);
                         try wip_nav.strp("has_value");
                         switch (opt_repr) {
-                            .opv_null => unreachable,
+                            .opv_null, .pointer => unreachable,
                             .unpacked => {
                                 try wip_nav.refType(.bool);
                                 try diw.writeUleb128(if (opt_child_type.hasRuntimeBits(zcu))
@@ -3638,10 +3646,6 @@ fn updateConstInner(dwarf: *Dwarf, pt: Zcu.PerThread, debug_const_index: link.Co
                                     .signedness = .unsigned,
                                     .bits = zcu.errorSetBits(),
                                 } })));
-                                try diw.writeUleb128(0);
-                            },
-                            .pointer => {
-                                try wip_nav.refType(.usize);
                                 try diw.writeUleb128(0);
                             },
                         }
@@ -4846,7 +4850,8 @@ fn flushWriterError(dwarf: *Dwarf, pt: Zcu.PerThread) (UpdateError || Writer.Err
             hw.splatByteAll(0, dwarf.sectionOffsetBytes()) catch unreachable;
             const compile_unit_off: u32 = @intCast(hw.end);
             hw.writeUleb128(try dwarf.refAbbrevCode(.compile_unit)) catch unreachable;
-            hw.writeByte(DW.LANG.Zig) catch unreachable;
+            // As in code from LLVM, since gdb and lldb have no support for Zig.
+            hw.writeByte(DW.LANG.C99) catch unreachable;
             unit_ptr.cross_section_relocs.appendAssumeCapacity(.{
                 .source_off = @intCast(hw.end),
                 .target_sec = .debug_line_str,
@@ -5174,6 +5179,7 @@ const AbbrevCode = enum {
     void_type,
     numeric_type,
     inferred_error_set_type,
+    optional_pointer_type,
     ptr_type,
     ptr_sentinel_type,
     ptr_aligned_type,
@@ -5791,6 +5797,13 @@ const AbbrevCode = enum {
             },
         },
         .inferred_error_set_type = .{
+            .tag = .typedef,
+            .attrs = &.{
+                .{ .name, .strp },
+                .{ .type, .ref_addr },
+            },
+        },
+        .optional_pointer_type = .{
             .tag = .typedef,
             .attrs = &.{
                 .{ .name, .strp },

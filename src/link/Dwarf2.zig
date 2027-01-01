@@ -1749,7 +1749,8 @@ pub fn genDebugInfoHeader(
     try dwarf.secOffset(dih_nw, dwarf.debug_abbrev.ni.unwrap().?, 0);
     const compile_unit_offset = dih_w.end;
     try dwarf.abbrevCode(dih_nw, .compile_unit);
-    try dih_w.writeByte(DW.LANG.Zig);
+    // As in code from LLVM, since gdb and lldb have no support for Zig.
+    try dih_w.writeByte(DW.LANG.C99);
     try dwarf.secOffset(
         dih_nw,
         dwarf.getUnit(zcu.root_mod).ptr(dwarf).debug_info_header_ni.unwrap().?,
@@ -2409,7 +2410,7 @@ fn updateConstInner(
     const zcu = pt.zcu;
     const ip = &zcu.intern_pool;
     const di_w = &di_nw.interface;
-    switch (ip.indexToKey(@"const")) {
+    value: switch (ip.indexToKey(@"const")) {
         .int_type => |int_type| {
             const ty: Type = .fromInterned(@"const");
             try dwarf.abbrevCode(di_nw, .numeric_type);
@@ -2514,6 +2515,13 @@ fn updateConstInner(
             const opt_repr = optRepr(opt_child_ty, zcu);
             const name = try zcu.gpa.print("{f}", .{opt_ty.fmt(zcu)});
             defer zcu.gpa.free(name);
+            if (opt_repr == .pointer) {
+                // A pointer for gdb and lldb too, as in code from LLVM.
+                try dwarf.abbrevCode(di_nw, .optional_pointer_type);
+                try dwarf.strx(di_nw, name);
+                try dwarf.refType(pt, di_nw, opt_child_ty);
+                break :value;
+            }
             try dwarf.abbrevCode(di_nw, .generated_union_type);
             try dwarf.strx(di_nw, name);
             try di_w.writeUleb128(opt_ty.abiSize(zcu));
@@ -2525,7 +2533,8 @@ fn updateConstInner(
                     try dwarf.refType(pt, di_nw, .null);
                     try di_w.writeUleb128(0);
                 },
-                .unpacked, .error_set, .pointer => {
+                .pointer => unreachable, // handled above
+                .unpacked, .error_set => {
                     try dwarf.abbrevCode(di_nw, .tagged_union);
                     const discr_offset = di_w.end;
                     try dwarf.secOffsetPlaceholder(di_w);
@@ -2534,7 +2543,7 @@ fn updateConstInner(
                         try dwarf.abbrevCode(di_nw, .generated_field);
                         try dwarf.strx(di_nw, "has_value");
                         switch (opt_repr) {
-                            .opv_null => unreachable,
+                            .opv_null, .pointer => unreachable,
                             .unpacked => {
                                 try dwarf.refType(pt, di_nw, .bool);
                                 try di_w.writeUleb128(if (opt_child_ty.hasRuntimeBits(zcu))
@@ -2547,10 +2556,6 @@ fn updateConstInner(
                                     .unsigned,
                                     zcu.errorSetBits(),
                                 ));
-                                try di_w.writeUleb128(0);
-                            },
-                            .pointer => {
-                                try dwarf.refType(pt, di_nw, .usize);
                                 try di_w.writeUleb128(0);
                             },
                         }
@@ -4753,6 +4758,7 @@ pub const AbbrevCode = enum {
     void_type,
     numeric_type,
     inferred_error_set_type,
+    optional_pointer_type,
     ptr_type,
     ptr_sentinel_type,
     is_aligned,
@@ -5675,6 +5681,13 @@ pub const AbbrevCode = enum {
             },
         },
         .inferred_error_set_type = .{
+            .tag = .typedef,
+            .attrs = &.{
+                .{ .name, .strx },
+                .{ .type, .ref_addr },
+            },
+        },
+        .optional_pointer_type = .{
             .tag = .typedef,
             .attrs = &.{
                 .{ .name, .strx },
