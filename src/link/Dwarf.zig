@@ -691,30 +691,7 @@ const Unit = struct {
         const end = if (unit.next.unwrap()) |next_unit| sec.getUnit(next_unit).off else sec.len;
         const len: usize = @intCast(end - start);
         assert(len >= unit.trailer_len);
-        if (sec == &dwarf.debug_line.section) {
-            var buf: [1 + uleb128Bytes(std.math.maxInt(u32)) + 1]u8 = undefined;
-            var fw: Writer = .fixed(&buf);
-            fw.writeByte(DW.LNS.extended_op) catch unreachable;
-            const extended_op_bytes = fw.end;
-            var op_len_bytes: u5 = 1;
-            while (true) switch (std.math.order(len - extended_op_bytes - op_len_bytes, @as(u32, 1) << (7 * op_len_bytes))) {
-                .lt => break fw.writeUleb128(len - extended_op_bytes - op_len_bytes) catch unreachable,
-                .eq => {
-                    // no length will ever work, so undercount and futz with the leb encoding to make up the missing byte
-                    op_len_bytes += 1;
-                    std.leb.writeUnsignedExtended(
-                        fw.writableSlice(op_len_bytes) catch unreachable,
-                        len - extended_op_bytes - op_len_bytes,
-                    );
-                    break;
-                },
-                .gt => op_len_bytes += 1,
-            };
-            assert(fw.end == extended_op_bytes + op_len_bytes);
-            fw.writeByte(DW.LNE.padding) catch unreachable;
-            assert(fw.end >= unit.trailer_len and fw.end <= len);
-            return dwarf.getFile().?.writePositionalAll(io, fw.buffered(), sec.off(dwarf) + start);
-        }
+        if (sec == &dwarf.debug_line.section) return dwarf.padDebugLine(sec.off(dwarf) + start, len);
         var trailer_aw: Writer.Allocating = try .initCapacity(dwarf.gpa, len);
         defer trailer_aw.deinit();
         const tw = &trailer_aw.writer;
@@ -878,11 +855,12 @@ const Entry = struct {
             return;
         }
         const len = unit.getEntry(entry.next.unwrap() orelse return).off - start;
+        if (sec == &dwarf.debug_line.section)
+            return dwarf.padDebugLine(sec.off(dwarf) + unit.off + unit.header_len + start, len);
         var buf: [
             @max(
                 uleb128Bytes(@backingInt(AbbrevCode.pad_1)),
                 uleb128Bytes(@backingInt(AbbrevCode.pad_n)) + uleb128Bytes(std.math.maxInt(u32)),
-                1 + uleb128Bytes(std.math.maxInt(u32)) + 1,
             )
         ]u8 = undefined;
         var fw: Writer = .fixed(&buf);
@@ -907,29 +885,6 @@ const Entry = struct {
                     .gt => block_len_bytes += 1,
                 };
                 assert(fw.end == abbrev_code_bytes + block_len_bytes);
-            },
-        } else if (sec == &dwarf.debug_line.section) switch (len) {
-            0 => {},
-            1 => fw.writeByte(DW.LNS.const_add_pc) catch unreachable,
-            else => {
-                fw.writeByte(DW.LNS.extended_op) catch unreachable;
-                const extended_op_bytes = fw.end;
-                var op_len_bytes: u5 = 1;
-                while (true) switch (std.math.order(len - extended_op_bytes - op_len_bytes, @as(u32, 1) << (7 * op_len_bytes))) {
-                    .lt => break fw.writeUleb128(len - extended_op_bytes - op_len_bytes) catch unreachable,
-                    .eq => {
-                        // no length will ever work, so undercount and futz with the leb encoding to make up the missing byte
-                        op_len_bytes += 1;
-                        std.leb.writeUnsignedExtended(
-                            fw.writableSlice(op_len_bytes) catch unreachable,
-                            len - extended_op_bytes - op_len_bytes,
-                        );
-                        break;
-                    },
-                    .gt => op_len_bytes += 1,
-                };
-                assert(fw.end == extended_op_bytes + op_len_bytes);
-                if (len > 2) fw.writeByte(DW.LNE.padding) catch unreachable;
             },
         } else assert(!sec.pad_entries_to_ideal and len == 0);
         assert(fw.end <= len);
@@ -4692,6 +4647,16 @@ pub fn updateLineNumber(dwarf: *Dwarf, zcu: *Zcu, zir_index: InternPool.TrackedI
 pub fn freeNav(dwarf: *Dwarf, nav_index: InternPool.Nav.Index) void {
     _ = dwarf;
     _ = nav_index;
+}
+
+/// Fills `len` bytes of .debug_line with opcodes that do nothing.
+fn padDebugLine(dwarf: *Dwarf, file_offset: u64, len: usize) (UpdateError || Writer.Error)!void {
+    if (len == 0) return;
+    const padding = try dwarf.gpa.alloc(u8, len);
+    defer dwarf.gpa.free(padding);
+    var pw: Writer = .fixed(padding);
+    link.File.Dwarf2.genDebugLinePadding(&pw, len) catch unreachable;
+    try dwarf.getFile().?.writePositionalAll(dwarf.bin_file.comp.io, padding, file_offset);
 }
 
 fn refAbbrevCode(

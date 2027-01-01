@@ -1925,36 +1925,12 @@ pub fn genDebugLineHeader(
     try genDebugLinePadding(dlh_w, dlh_w.unusedCapacityLen());
 }
 
+/// Opcodes of one byte that do nothing together, since gdb stops reading the line table of a unit at
+/// an extended opcode that it does not know.
 pub fn genDebugLinePadding(dl_w: *std.Io.Writer, size: u64) std.Io.Writer.Error!void {
-    switch (size) {
-        0 => {},
-        1 => try dl_w.writeByte(DW.LNS.const_add_pc),
-        2 => try dl_w.writeAll(&.{ DW.LNS.negate_stmt, DW.LNS.negate_stmt }),
-        else => {
-            const extended_op_offset = dl_w.end;
-            try dl_w.writeByte(DW.LNS.extended_op);
-            const extended_op_size = dl_w.end - extended_op_offset;
-            var op_len_size: u5 = 1;
-            while (true) switch (std.math.order(
-                size - extended_op_size - op_len_size,
-                @as(u64, 1) << (7 * op_len_size),
-            )) {
-                .lt => break try dl_w.writeUleb128(size - extended_op_size - op_len_size),
-                .eq => {
-                    // no length will ever work, so undercount and futz with
-                    // the leb encoding to make up the missing byte
-                    op_len_size += 1;
-                    std.leb.writeUnsignedExtended(
-                        try dl_w.writableSlice(op_len_size),
-                        size - extended_op_size - op_len_size,
-                    );
-                    break;
-                },
-                .gt => op_len_size += 1,
-            };
-            try dl_w.writeByte(DW.LNE.padding);
-        },
-    }
+    // Changes the address, which is set anew after the padding
+    if (size % 2 == 1) try dl_w.writeByte(DW.LNS.const_add_pc);
+    try dl_w.splatByteAll(DW.LNS.negate_stmt, @intCast(size - size % 2));
 }
 
 pub fn genDebugRnglistsHeader(
