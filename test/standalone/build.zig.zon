@@ -45,6 +45,9 @@
         .inline_into_stripped = .{
             .path = "inline_into_stripped",
         },
+        .inline_from_stripped = .{
+            .path = "inline_from_stripped",
+        },
         .line_map = .{
             .path = "line_map",
         },

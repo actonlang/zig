@@ -7253,7 +7253,9 @@ fn analyzeCall(
         sema.inst_map.putAssumeCapacityNoClobber(fn_zir_info.param_body[arg_idx], arg);
     }
 
-    const need_debug_scope = !block.isComptime() and !block.is_typeof and !block.ownerModule().strip;
+    // A function whose module has no debug info is a part of what it is inlined into.
+    const fn_strip = zcu.namespacePtr(fn_nav.analysis.?.namespace).fileScope(zcu).mod.?.strip;
+    const need_debug_scope = !block.isComptime() and !block.is_typeof and !fn_strip;
     const block_inst: Air.Inst.Index = @fromBackingInt(@intCast(sema.air_instructions.len));
     try sema.air_instructions.append(gpa, .{
         .tag = if (need_debug_scope) .dbg_inline_block else .block,
