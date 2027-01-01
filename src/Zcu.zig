@@ -26,6 +26,7 @@ const Compilation = @import("Compilation.zig");
 const Cache = std.Build.Cache;
 pub const Value = @import("Value.zig");
 pub const Type = @import("Type.zig");
+const LineMap = @import("LineMap.zig");
 const Module = @import("Module.zig");
 const link = @import("link.zig");
 const Air = @import("Air.zig");
@@ -986,6 +987,9 @@ pub const File = struct {
     /// allocated into `gpa`.
     path: Compilation.Path,
 
+    /// Where the lines of this file come from, if it is generated from another file.
+    line_map: ?LineMap,
+
     /// Populated only when emitting error messages; see `getSource`.
     source: ?[:0]const u8,
     /// Populated only when emitting error messages; see `getTree`.
@@ -1067,6 +1071,12 @@ pub const File = struct {
         } else {
             return null;
         }
+    }
+
+    /// The path that debug info has for this file: an absolute one, or one
+    /// relative to the root directory of `mod`.
+    pub fn debugPath(file: *const File) []const u8 {
+        return if (file.line_map) |map| map.source else file.sub_file_path;
     }
 
     pub fn unload(file: *File, gpa: Allocator) void {
@@ -3118,6 +3128,7 @@ fn deinitFile(zcu: *Zcu, file_index: Zcu.File.Index) void {
     log.debug("deinit File {f}", .{file.path.fmt(zcu.comp)});
     file.path.deinit(gpa);
     file.unload(gpa);
+    if (file.line_map) |*map| map.deinit(gpa);
     if (file.prev_zir) |prev_zir| {
         prev_zir.deinit(gpa);
         gpa.destroy(prev_zir);
@@ -3215,6 +3226,7 @@ pub fn saveZirCache(
     gpa: Allocator,
     cache_file_writer: *Io.File.Writer,
     stat: Io.File.Stat,
+    line_map_hash: u32,
     zir: *const Zir,
 ) (Io.File.Writer.Error || Allocator.Error)!void {
     const safety_buffer = if (data_has_safety_tag)
@@ -3235,6 +3247,7 @@ pub fn saveZirCache(
         .instructions_len = @intCast(zir.instructions.len),
         .string_bytes_len = @intCast(zir.string_bytes.len),
         .extra_len = @intCast(zir.extra.len),
+        .line_map_hash = line_map_hash,
 
         .stat_size = stat.size,
         .stat_inode = stat.inode,

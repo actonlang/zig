@@ -31,11 +31,15 @@ string_bytes: ArrayList(u8) = .empty,
 /// would be O(N^2).
 source_offset: u32 = 0,
 /// Tracks the corresponding line of `source_offset`.
-/// This value is absolute.
+/// This value is absolute, and given by `line_map` if there is one.
 source_line: u32 = 0,
 /// Tracks the corresponding column of `source_offset`.
-/// This value is absolute.
+/// This value is absolute, and given by `line_map` if there is one.
 source_column: u32 = 0,
+/// Tracks the line of `source_offset` in this file, whatever `line_map` says.
+file_line: u32 = 0,
+/// What each line of a generated file comes from. Empty for any other file.
+line_map: []const LineColumn,
 /// Used for temporary allocations; freed after AstGen is complete.
 /// The resulting ZIR code has no references to anything in this arena.
 arena: Allocator,
@@ -141,6 +145,13 @@ fn appendRefsAssumeCapacity(astgen: *AstGen, refs: []const Zir.Inst.Ref) void {
 }
 
 pub fn generate(gpa: Allocator, tree: Ast) Allocator.Error!Zir {
+    return generateMapped(gpa, tree, &.{});
+}
+
+/// Like `generate`, for a file that is generated from another one: the source
+/// locations in the ZIR are those that `line_map` has for the lines of the file.
+/// In a declaration, those from before its own count as the line of the declaration.
+pub fn generateMapped(gpa: Allocator, tree: Ast, line_map: []const LineColumn) Allocator.Error!Zir {
     assert(tree.mode == .zig);
 
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -155,6 +166,7 @@ pub fn generate(gpa: Allocator, tree: Ast) Allocator.Error!Zir {
         .tree = &tree,
         .nodes_need_rl = &nodes_need_rl,
         .src_hasher = undefined, // `structDeclInner` for the root struct will set this
+        .line_map = line_map,
     };
     defer astgen.deinit(gpa);
 
@@ -3347,7 +3359,7 @@ fn emitDbgNode(gz: *GenZir, node: Ast.Node.Index) !void {
     if (gz.is_comptime) return;
     const astgen = gz.astgen;
     astgen.advanceSourceCursorToNode(node);
-    const line = astgen.source_line - gz.decl_line;
+    const line = astgen.source_line -| gz.decl_line;
     const column = astgen.source_column;
     try emitDbgStmt(gz, .{ line, column });
 }
@@ -3771,9 +3783,7 @@ fn ptrType(
         return gz.astgen.failTok(duplicate, "Extra pointer qualifier", .{});
     }
 
-    const source_offset = gz.astgen.source_offset;
-    const source_line = gz.astgen.source_line;
-    const source_column = gz.astgen.source_column;
+    const cursor = gz.astgen.saveSourceCursor();
     const elem_type = try typeExpr(gz, scope, ptr_info.ast.child_type);
 
     var sentinel_ref: Zir.Inst.Ref = .none;
@@ -3786,9 +3796,7 @@ fn ptrType(
     if (ptr_info.ast.sentinel.unwrap()) |sentinel| {
         // These attributes can appear in any order and they all come before the
         // element type so we need to reset the source cursor before generating them.
-        gz.astgen.source_offset = source_offset;
-        gz.astgen.source_line = source_line;
-        gz.astgen.source_column = source_column;
+        gz.astgen.restoreSourceCursor(cursor);
 
         sentinel_ref = try comptimeExpr(
             gz,
@@ -3803,18 +3811,14 @@ fn ptrType(
         trailing_count += 1;
     }
     if (ptr_info.ast.addrspace_node.unwrap()) |addrspace_node| {
-        gz.astgen.source_offset = source_offset;
-        gz.astgen.source_line = source_line;
-        gz.astgen.source_column = source_column;
+        gz.astgen.restoreSourceCursor(cursor);
 
         const addrspace_ty = try gz.addStdLangValue(addrspace_node, .address_space);
         addrspace_ref = try comptimeExpr(gz, scope, .{ .rl = .{ .coerced_ty = addrspace_ty } }, addrspace_node, .@"addrspace");
         trailing_count += 1;
     }
     if (ptr_info.ast.align_node.unwrap()) |align_node| {
-        gz.astgen.source_offset = source_offset;
-        gz.astgen.source_line = source_line;
-        gz.astgen.source_column = source_column;
+        gz.astgen.restoreSourceCursor(cursor);
 
         align_ref = try comptimeExpr(gz, scope, coerced_align_ri, align_node, .@"align");
         trailing_count += 1;
@@ -4371,7 +4375,7 @@ fn fnDeclInner(
     defer astgen.fn_var_args = prev_var_args;
 
     astgen.advanceSourceCursorToNode(body_node);
-    const lbrace_line = astgen.source_line - decl_gz.decl_line;
+    const lbrace_line = astgen.source_line -| decl_gz.decl_line;
     const lbrace_column = astgen.source_column;
 
     _ = try fullBodyExpr(&body_gz, &body_gz.base, .{ .rl = .none }, body_node, .allow_branch_hint);
@@ -4766,7 +4770,7 @@ fn testDecl(
     }
 
     astgen.advanceSourceCursorToNode(body_node);
-    const lbrace_line = astgen.source_line - decl_block.decl_line;
+    const lbrace_line = astgen.source_line -| decl_block.decl_line;
     const lbrace_column = astgen.source_column;
 
     const block_result = try fullBodyExpr(&fn_block, &fn_block.base, .{ .rl = .none }, body_node, .normal);
@@ -5826,7 +5830,7 @@ fn tryExpr(
     if (!parent_gz.is_comptime) {
         try emitDbgNode(parent_gz, node);
     }
-    const try_lc: LineColumn = .{ astgen.source_line - parent_gz.decl_line, astgen.source_column };
+    const try_lc: LineColumn = .{ astgen.source_line -| parent_gz.decl_line, astgen.source_column };
 
     const operand_rl: ResultInfo.Loc, const block_tag: Zir.Inst.Tag = switch (ri.rl) {
         .ref, .ref_coerced_ty => .{ .ref, .try_ptr },
@@ -6630,7 +6634,7 @@ fn whileExpr(
     const break_tag: Zir.Inst.Tag = if (is_inline) .break_inline else .@"break";
     if (!continue_scope.endsWithNoReturn()) {
         astgen.advanceSourceCursor(tree.tokenStart(tree.lastToken(then_node)));
-        try emitDbgStmt(parent_gz, .{ astgen.source_line - parent_gz.decl_line, astgen.source_column });
+        try emitDbgStmt(parent_gz, .{ astgen.source_line -| parent_gz.decl_line, astgen.source_column });
         _ = try parent_gz.add(.{
             .tag = .extended,
             .data = .{ .extended = .{
@@ -6962,7 +6966,7 @@ fn forExpr(
     try checkUsed(parent_gz, &then_scope.base, then_sub_scope);
 
     astgen.advanceSourceCursor(tree.tokenStart(tree.lastToken(then_node)));
-    try emitDbgStmt(parent_gz, .{ astgen.source_line - parent_gz.decl_line, astgen.source_column });
+    try emitDbgStmt(parent_gz, .{ astgen.source_line -| parent_gz.decl_line, astgen.source_column });
     _ = try parent_gz.add(.{
         .tag = .extended,
         .data = .{ .extended = .{
@@ -7334,7 +7338,7 @@ fn switchExpr(
     };
 
     astgen.advanceSourceCursorToNode(operand_node);
-    const operand_lc: LineColumn = .{ astgen.source_line - parent_gz.decl_line, astgen.source_column };
+    const operand_lc: LineColumn = .{ astgen.source_line -| parent_gz.decl_line, astgen.source_column };
 
     const raw_operand: Zir.Inst.Ref = if (needs_non_err_handling)
         try reachableExpr(parent_gz, scope, operand_ri, operand_node, switch_node)
@@ -8004,7 +8008,7 @@ fn ret(gz: *GenZir, scope: *Scope, node: Ast.Node.Index) InnerError!Zir.Inst.Ref
     if (!gz.is_comptime) {
         try emitDbgNode(gz, node);
     }
-    const ret_lc: LineColumn = .{ astgen.source_line - gz.decl_line, astgen.source_column };
+    const ret_lc: LineColumn = .{ astgen.source_line -| gz.decl_line, astgen.source_column };
 
     const defer_outer = &astgen.fn_block.?.base;
 
@@ -10076,7 +10080,7 @@ fn callExpr(
 
     {
         astgen.advanceSourceCursor(astgen.tree.tokenStart(call.ast.lparen));
-        const line = astgen.source_line - gz.decl_line;
+        const line = astgen.source_line -| gz.decl_line;
         const column = astgen.source_column;
         // Sema expects a dbg_stmt immediately before call,
         try emitDbgStmtForceCurrentIndex(gz, .{ line, column });
@@ -11656,7 +11660,7 @@ const GenZir = struct {
             };
             const rbrace_start = tree.tokenStart(tree.lastToken(block));
             astgen.advanceSourceCursor(rbrace_start);
-            const rbrace_line: u32 = @intCast(astgen.source_line - gz.decl_line);
+            const rbrace_line: u32 = @intCast(astgen.source_line -| gz.decl_line);
             const rbrace_column: u32 = @intCast(astgen.source_column);
 
             const columns = args.lbrace_column | (rbrace_column << 16);
@@ -12942,18 +12946,19 @@ fn detectLocalShadowing(
     }
 }
 
-const LineColumn = struct { u32, u32 };
+/// Both are counted from zero.
+pub const LineColumn = struct { u32, u32 };
 
 /// Advances the source cursor to the main token of `node` if not in comptime scope.
 /// Usually paired with `emitDbgStmt`.
 fn maybeAdvanceSourceCursorToMainToken(gz: *GenZir, node: Ast.Node.Index) LineColumn {
-    if (gz.is_comptime) return .{ gz.astgen.source_line - gz.decl_line, gz.astgen.source_column };
+    if (gz.is_comptime) return .{ gz.astgen.source_line -| gz.decl_line, gz.astgen.source_column };
 
     const tree = gz.astgen.tree;
     const node_start = tree.tokenStart(tree.nodeMainToken(node));
     gz.astgen.advanceSourceCursor(node_start);
 
-    return .{ gz.astgen.source_line - gz.decl_line, gz.astgen.source_column };
+    return .{ gz.astgen.source_line -| gz.decl_line, gz.astgen.source_column };
 }
 
 /// Advances the source cursor to the beginning of `node`.
@@ -12967,7 +12972,7 @@ fn advanceSourceCursorToNode(astgen: *AstGen, node: Ast.Node.Index) void {
 fn advanceSourceCursor(astgen: *AstGen, end: usize) void {
     const source = astgen.tree.source;
     var i = astgen.source_offset;
-    var line = astgen.source_line;
+    var line = astgen.file_line;
     var column = astgen.source_column;
     assert(i <= end);
     while (i < end) : (i += 1) {
@@ -12979,12 +12984,13 @@ fn advanceSourceCursor(astgen: *AstGen, end: usize) void {
         }
     }
     astgen.source_offset = i;
-    astgen.source_line = line;
-    astgen.source_column = column;
+    astgen.file_line = line;
+    astgen.source_line, astgen.source_column = if (line < astgen.line_map.len) astgen.line_map[line] else .{ line, column };
 }
 
 const SourceCursor = struct {
     offset: u32,
+    file_line: u32,
     line: u32,
     column: u32,
 };
@@ -12994,12 +13000,14 @@ const SourceCursor = struct {
 fn saveSourceCursor(astgen: *const AstGen) SourceCursor {
     return .{
         .offset = astgen.source_offset,
+        .file_line = astgen.file_line,
         .line = astgen.source_line,
         .column = astgen.source_column,
     };
 }
 fn restoreSourceCursor(astgen: *AstGen, cursor: SourceCursor) void {
     astgen.source_offset = cursor.offset;
+    astgen.file_line = cursor.file_line;
     astgen.source_line = cursor.line;
     astgen.source_column = cursor.column;
 }

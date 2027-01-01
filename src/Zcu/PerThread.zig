@@ -23,6 +23,7 @@ const builtin = @import("builtin");
 const dev = @import("../dev.zig");
 const InternPool = @import("../InternPool.zig");
 const AnalUnit = InternPool.AnalUnit;
+const LineMap = @import("../LineMap.zig");
 const Module = @import("../Module.zig");
 const Sema = @import("../Sema.zig");
 const debugLogScopeEnabled = @import("../main.zig").debugLogScopeEnabled;
@@ -238,6 +239,8 @@ pub fn update(
                 const result = res: {
                     try whole.cache_manifest_mutex.lock(io);
                     defer whole.cache_manifest_mutex.unlock(io);
+                    if (file.line_map) |map|
+                        map.path.addToCacheManifestAsDiscovered(man, &comp.dirs, null, null) catch |err| break :res err;
                     break :res file.path.addToCacheManifestAsDiscovered(
                         man,
                         &comp.dirs,
@@ -495,6 +498,11 @@ pub fn updateFile(
         .global_cache, .zig_lib => false,
     };
 
+    // Generated files are never in the directories that compilations share.
+    var line_map: ?LineMap = if (want_local_cache and file.getMode() == .zig) try .load(comp, file.path) else null;
+    defer if (line_map) |*map| map.deinit(gpa);
+    const line_map_hash = if (line_map) |map| map.hash else 0;
+
     const hex_digest: Cache.HexDigest = d: {
         var h: Cache.HashHelper = .{};
         // As well as the file path, we also include the compiler version in case of backwards-incompatible ZIR changes.
@@ -521,7 +529,8 @@ pub fn updateFile(
             const unchanged_metadata =
                 stat.size == file.stat.size and
                 stat.mtime.nanoseconds == file.stat.mtime.nanoseconds and
-                stat.inode == file.stat.inode;
+                stat.inode == file.stat.inode and
+                line_map_hash == if (file.line_map) |map| map.hash else 0;
 
             if (unchanged_metadata) {
                 log.debug("unmodified metadata of file: {f}", .{file.path.fmt(comp)});
@@ -554,6 +563,7 @@ pub fn updateFile(
 
     // We're going to re-load everything, so unload source, AST, ZIR, ZOIR.
     file.unload(gpa);
+    std.mem.swap(?LineMap, &file.line_map, &line_map);
 
     // We ask for a lock in order to coordinate with other zig processes.
     // If another process is already working on this file, we will get the cached
@@ -612,7 +622,7 @@ pub fn updateFile(
 
     const need_update = while (true) {
         const result = switch (file.getMode()) {
-            inline else => |mode| try loadZirZoirCache(zcu, cache_file, stat, file, mode),
+            inline else => |mode| try loadZirZoirCache(zcu, cache_file, stat, line_map_hash, file, mode),
         };
         switch (result) {
             .success => if (!ignore_hit) {
@@ -662,8 +672,8 @@ pub fn updateFile(
         timer = comp.startTimer();
         switch (file.getMode()) {
             .zig => {
-                file.zir = try AstGen.generate(gpa, file.tree.?);
-                Zcu.saveZirCache(gpa, &cache_file_writer, stat, &file.zir.?) catch |err| switch (err) {
+                file.zir = try AstGen.generateMapped(gpa, file.tree.?, if (file.line_map) |map| map.lines else &.{});
+                Zcu.saveZirCache(gpa, &cache_file_writer, stat, line_map_hash, &file.zir.?) catch |err| switch (err) {
                     error.OutOfMemory => |e| return e,
                     else => log.warn("unable to write cached ZIR code for {f} to {f}{s}: {t}", .{
                         file.path.fmt(comp), cache_directory, &hex_digest, err,
@@ -740,6 +750,7 @@ fn loadZirZoirCache(
     zcu: *Zcu,
     cache_file: Io.File,
     stat: Io.File.Stat,
+    line_map_hash: u32,
     file: *Zcu.File,
     comptime mode: Ast.Mode,
 ) !enum { success, invalid, truncated, stale } {
@@ -772,7 +783,7 @@ fn loadZirZoirCache(
         stat.mtime.nanoseconds == header.stat_mtime and
         stat.inode == header.stat_inode;
 
-    if (!unchanged_metadata) {
+    if (!unchanged_metadata or (mode == .zig and line_map_hash != header.line_map_hash)) {
         return .stale;
     }
 
@@ -2440,6 +2451,7 @@ fn discoverImport(
         .path = new_path,
         .stat = undefined,
         .is_builtin = false,
+        .line_map = null,
         .source = null,
         .tree = null,
         .zir = null,
@@ -2586,6 +2598,7 @@ pub fn populateModuleRootTable(pt: Zcu.PerThread) Allocator.Error!void {
             .path = path,
             .stat = undefined,
             .is_builtin = false,
+            .line_map = null,
             .source = null,
             .tree = null,
             .zir = null,
@@ -2656,6 +2669,7 @@ fn computeAliveFiles(pt: Zcu.PerThread) Allocator.Error!bool {
         }
 
         try comp.appendFileSystemInput(file.path);
+        if (file.line_map) |map| try comp.appendFileSystemInput(map.path);
 
         switch (file.getMode()) {
             .zig => {}, // continue to logic below
@@ -2828,6 +2842,7 @@ fn updateBuiltinModule(pt: Zcu.PerThread, opts: Builtin) Allocator.Error!struct 
         .stat = undefined,
         .path = path,
         .is_builtin = true,
+        .line_map = null,
         .source = null,
         .tree = null,
         .zir = null,

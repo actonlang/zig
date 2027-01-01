@@ -1223,7 +1223,8 @@ pub const Object = struct {
         if (gop.found_existing) return gop.value_ptr.*;
 
         const dirs = o.zcu.comp.dirs;
-        const path = o.zcu.fileByIndex(file_index).path;
+        const zig_file = o.zcu.fileByIndex(file_index);
+        const path = zig_file.path;
         const root_path: ?[]const u8 = switch (path.root) {
             .zig_lib => dirs.zig_lib.path,
             .global_cache => dirs.global_cache.path,
@@ -1232,7 +1233,12 @@ pub const Object = struct {
             .none => null,
         };
 
-        const file = if (root_path) |root|
+        const file = if (zig_file.line_map) |map|
+            try o.builder.debugFile(
+                try o.builder.metadataString(map.source),
+                try o.builder.metadataString(dirs.cwd),
+            )
+        else if (root_path) |root|
             try o.builder.debugFile(
                 try o.builder.metadataString(path.sub_path),
                 try o.builder.metadataString(root),

@@ -45,6 +45,9 @@
         .inline_into_stripped = .{
             .path = "inline_into_stripped",
         },
+        .line_map = .{
+            .path = "line_map",
+        },
         .mix_o_files = .{
             .path = "mix_o_files",
         },

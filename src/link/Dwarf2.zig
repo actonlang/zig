@@ -1895,7 +1895,7 @@ pub fn genDebugLineHeader(
     try dlh_w.writeUleb128(unit.files.count());
     for (unit.files.keys()) |zfi| {
         const zf = zcu.fileByIndex(zfi);
-        try dwarf.strp(.debug_line_str, dlh_nw, zf.sub_file_path);
+        try dwarf.strp(.debug_line_str, dlh_nw, zf.debugPath());
         const di =
             if (zcu.alive_files.contains(zfi)) unit.dirs.getIndex(dwarf.getUnit(zf.mod.?)).? else 0;
         switch (directory_index_form) {
