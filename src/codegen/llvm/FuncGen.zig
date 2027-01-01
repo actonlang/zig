@@ -5047,7 +5047,12 @@ fn airArg(self: *FuncGen, inst: Air.Inst.Index) Allocator.Error!Builder.Value {
         );
     } else if (mod.optimize_mode == .debug) {
         const alloca = try self.buildZigAlloca(inst_ty, .none);
+        // Without a location, LLVM has the store in the prologue: a debugger
+        // that stops at the function then finds the argument in its place.
+        const location = self.wip.debug_location;
+        self.wip.debug_location = .no_location;
         try self.store(alloca, .none, arg_val, inst_ty, .normal);
+        self.wip.debug_location = location;
         _ = try self.wip.callIntrinsic(
             .normal,
             .none,
@@ -5124,10 +5129,13 @@ fn buildAlloca(
     const alloca = blk: {
         const prev_cursor = wip.cursor;
         const prev_debug_location = wip.debug_location;
+        // That of the instruction before the cursor, which the alloca does not change.
+        const last_debug_location = wip.prev_debug_location;
         defer {
             wip.cursor = prev_cursor;
             if (wip.cursor.block == .entry) wip.cursor.instruction += 1;
             wip.debug_location = prev_debug_location;
+            wip.prev_debug_location = last_debug_location;
         }
 
         wip.cursor = .{ .block = .entry };
