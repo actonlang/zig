@@ -1079,6 +1079,12 @@ pub const File = struct {
         return if (file.line_map) |map| map.source else file.sub_file_path;
     }
 
+    /// The language that debug info has for this file: the one that it is
+    /// generated from, and else C, since gdb and lldb do not support Zig.
+    pub fn debugLanguage(file: *const File) u16 {
+        return if (file.line_map != null) std.dwarf.LANG.Acton else std.dwarf.LANG.C99;
+    }
+
     pub fn unload(file: *File, gpa: Allocator) void {
         if (file.zoir) |zoir| zoir.deinit(gpa);
         file.unloadTree(gpa);
@@ -4678,6 +4684,12 @@ pub fn navValue(zcu: *const Zcu, nav_index: InternPool.Nav.Index) Value {
 pub fn navFileScopeIndex(zcu: *Zcu, nav: InternPool.Nav.Index) File.Index {
     const ip = &zcu.intern_pool;
     return ip.getNav(nav).srcInst(ip).resolveFile(ip);
+}
+
+/// The language of the files of `mod` in debug info, by the root file.
+pub fn moduleDebugLanguage(zcu: *const Zcu, mod: *Module) u16 {
+    const root = zcu.module_roots.get(mod).?.unwrap() orelse return std.dwarf.LANG.C99;
+    return zcu.fileByIndex(root).debugLanguage();
 }
 
 pub fn navFileScope(zcu: *Zcu, nav: InternPool.Nav.Index) *File {

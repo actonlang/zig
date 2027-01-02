@@ -1,5 +1,6 @@
 //! What the lines of a Zig file come from that is generated from another file,
-//! the source. Debug info then has the lines of the source, and its path.
+//! the source. Debug info then has the lines of the source, and its path. The
+//! language is Acton there, for the whole module or object that has such a file.
 //!
 //! The line map of a file is in the file next to it that has ".lines" added to
 //! its name. The first line is the path of the source, as seen from there. The

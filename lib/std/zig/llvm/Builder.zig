@@ -9546,9 +9546,11 @@ pub const Metadata = bitpack struct(u32) {
 
     pub const CompileUnit = struct {
         pub const Options = struct {
+            language: u32 = std.dwarf.LANG.C99,
             optimized: bool,
         };
 
+        language: u32,
         file: Metadata.Optional,
         producer: Metadata.String.Optional,
         enums: Metadata.Optional,
@@ -11802,7 +11804,7 @@ pub fn print(self: *Builder, w: *Writer) (Writer.Error || Allocator.Error)!void 
                 => |kind| {
                     const extra = self.metadataExtraData(Metadata.CompileUnit, metadata_item.data);
                     try metadata_formatter.specialized(.@"distinct !", .DICompileUnit, .{
-                        .language = .DW_LANG_C99,
+                        .language = extra.language,
                         .file = extra.file,
                         .producer = extra.producer,
                         .isOptimized = switch (kind) {
@@ -14102,6 +14104,7 @@ pub fn debugCompileUnitAssumeCapacity(
     return self.metadataDistinctAssumeCapacity(
         if (options.optimized) .@"compile_unit optimized" else .compile_unit,
         Metadata.CompileUnit{
+            .language = options.language,
             .file = .wrap(file),
             .producer = .wrap(producer),
             .enums = .wrap(enums),
@@ -15736,6 +15739,7 @@ pub fn toBitcode(self: *Builder, allocator: Allocator, producer: Producer) bitco
                     => |kind| {
                         const extra = self.metadataExtraData(Metadata.CompileUnit, data);
                         try metadata_block.writeAbbrevAdapted(MetadataBlock.CompileUnit{
+                            .language = extra.language,
                             .file = extra.file,
                             .producer = extra.producer,
                             .is_optimized = switch (kind) {

@@ -146,7 +146,7 @@ const DebugInfo = struct {
 
     fn headerBytes(dwarf: *Dwarf) u32 {
         return dwarf.unitLengthBytes() + 2 + 1 + 1 + dwarf.sectionOffsetBytes() +
-            uleb128Bytes(@backingInt(AbbrevCode.compile_unit)) + 1 + dwarf.sectionOffsetBytes() * 6 + uleb128Bytes(0) +
+            uleb128Bytes(@backingInt(AbbrevCode.compile_unit)) + 2 + dwarf.sectionOffsetBytes() * 6 + uleb128Bytes(0) +
             uleb128Bytes(@backingInt(AbbrevCode.module)) + dwarf.sectionOffsetBytes() + uleb128Bytes(0);
     }
 
@@ -4850,8 +4850,7 @@ fn flushWriterError(dwarf: *Dwarf, pt: Zcu.PerThread) (UpdateError || Writer.Err
             hw.splatByteAll(0, dwarf.sectionOffsetBytes()) catch unreachable;
             const compile_unit_off: u32 = @intCast(hw.end);
             hw.writeUleb128(try dwarf.refAbbrevCode(.compile_unit)) catch unreachable;
-            // As in code from LLVM, since gdb and lldb have no support for Zig.
-            hw.writeByte(DW.LANG.C99) catch unreachable;
+            hw.writeInt(u16, zcu.moduleDebugLanguage(mod), dwarf.endian) catch unreachable;
             unit_ptr.cross_section_relocs.appendAssumeCapacity(.{
                 .source_off = @intCast(hw.end),
                 .target_sec = .debug_line_str,
@@ -5641,7 +5640,7 @@ const AbbrevCode = enum {
             .tag = .compile_unit,
             .children = true,
             .attrs = &.{
-                .{ .language, .data1 },
+                .{ .language, .data2 },
                 .{ .producer, .line_strp },
                 .{ .comp_dir, .line_strp },
                 .{ .name, .line_strp },

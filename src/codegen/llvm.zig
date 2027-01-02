@@ -102,10 +102,8 @@ pub const Object = struct {
     /// Keyed on `link.ConstPool.Index`.
     lazy_abi_aligns: std.ArrayList(Builder.Alignment.Lazy),
 
+    /// A forward reference until all files are known, which give its language.
     debug_compile_unit: Builder.Metadata.Optional,
-
-    debug_enums_fwd_ref: Builder.Metadata.Optional,
-    debug_globals_fwd_ref: Builder.Metadata.Optional,
 
     debug_enums: std.ArrayList(Builder.Metadata),
     debug_globals: std.ArrayList(Builder.Metadata),
@@ -169,55 +167,8 @@ pub const Object = struct {
         });
         errdefer builder.deinit();
 
-        const debug_compile_unit, const debug_enums_fwd_ref, const debug_globals_fwd_ref =
-            if (!builder.strip) debug_info: {
-                // We fully resolve all paths at this point to avoid lack of
-                // source line info in stack traces or lack of debugging
-                // information which, if relative paths were used, would be
-                // very location dependent.
-                // TODO: the only concern I have with this is WASI as either host or target, should
-                // we leave the paths as relative then?
-                // TODO: This is totally wrong. In dwarf, paths are encoded as relative to
-                // a particular directory, and then the directory path is specified elsewhere.
-                // In the compiler frontend we have it stored correctly in this
-                // way already, but here we throw all that sweet information
-                // into the garbage can by converting into absolute paths. What
-                // a terrible tragedy.
-                const compile_unit_dir = try zcu.main_mod.root.toAbsolute(&comp.dirs, arena);
-
-                const debug_file = try builder.debugFile(
-                    try builder.metadataString(comp.root_name),
-                    try builder.metadataString(compile_unit_dir),
-                );
-
-                const debug_enums_fwd_ref = try builder.debugForwardReference();
-                const debug_globals_fwd_ref = try builder.debugForwardReference();
-
-                const debug_compile_unit = try builder.debugCompileUnit(
-                    debug_file,
-                    // Don't use the version string here; LLVM misparses it when it
-                    // includes the git revision.
-                    try builder.metadataStringFmt("zig {d}.{d}.{d}", .{
-                        build_options.semver.major,
-                        build_options.semver.minor,
-                        build_options.semver.patch,
-                    }),
-                    debug_enums_fwd_ref,
-                    debug_globals_fwd_ref,
-                    .{ .optimized = comp.root_mod.optimize_mode != .debug },
-                );
-
-                try builder.addNamedMetadata(try builder.string("llvm.dbg.cu"), &.{debug_compile_unit});
-                break :debug_info .{
-                    debug_compile_unit.toOptional(),
-                    debug_enums_fwd_ref.toOptional(),
-                    debug_globals_fwd_ref.toOptional(),
-                };
-            } else .{
-                Builder.Metadata.Optional.none,
-                Builder.Metadata.Optional.none,
-                Builder.Metadata.Optional.none,
-            };
+        const debug_compile_unit: Builder.Metadata.Optional =
+            if (builder.strip) .none else (try builder.debugForwardReference()).toOptional();
 
         const obj = try arena.create(Object);
         obj.* = .{
@@ -226,8 +177,6 @@ pub const Object = struct {
             .type_pool = .empty,
             .lazy_abi_aligns = .empty,
             .debug_compile_unit = debug_compile_unit,
-            .debug_enums_fwd_ref = debug_enums_fwd_ref,
-            .debug_globals_fwd_ref = debug_globals_fwd_ref,
             .debug_enums = .empty,
             .debug_globals = .empty,
             .debug_file_map = .empty,
@@ -365,15 +314,9 @@ pub const Object = struct {
 
                 try o.flushTypePool(pt);
 
-                o.builder.resolveDebugForwardReference(
-                    o.debug_enums_fwd_ref.unwrap().?,
-                    try o.builder.metadataTuple(o.debug_enums.items),
-                );
-
-                o.builder.resolveDebugForwardReference(
-                    o.debug_globals_fwd_ref.unwrap().?,
-                    try o.builder.metadataTuple(o.debug_globals.items),
-                );
+                const debug_compile_unit = try o.lowerDebugCompileUnit();
+                o.builder.resolveDebugForwardReference(o.debug_compile_unit.unwrap().?, debug_compile_unit);
+                try o.builder.addNamedMetadata(try o.builder.string("llvm.dbg.cu"), &.{debug_compile_unit});
             }
         }
 
@@ -1254,6 +1197,53 @@ pub const Object = struct {
 
         gop.value_ptr.* = file;
         return file;
+    }
+
+    fn lowerDebugCompileUnit(o: *Object) Allocator.Error!Builder.Metadata {
+        const zcu = o.zcu;
+        const comp = zcu.comp;
+        // We fully resolve all paths at this point to avoid lack of
+        // source line info in stack traces or lack of debugging
+        // information which, if relative paths were used, would be
+        // very location dependent.
+        // TODO: the only concern I have with this is WASI as either host or target, should
+        // we leave the paths as relative then?
+        // TODO: This is totally wrong. In dwarf, paths are encoded as relative to
+        // a particular directory, and then the directory path is specified elsewhere.
+        // In the compiler frontend we have it stored correctly in this
+        // way already, but here we throw all that sweet information
+        // into the garbage can by converting into absolute paths. What
+        // a terrible tragedy.
+        const compile_unit_dir = try zcu.main_mod.root.toAbsolute(&comp.dirs, o.gpa);
+        defer o.gpa.free(compile_unit_dir);
+
+        // There is one unit for all files, since lldb on macOS finds nothing in
+        // an object file with two of them.
+        var files = o.debug_file_map.keyIterator();
+        const language = while (files.next()) |file_index| {
+            const file = zcu.fileByIndex(file_index.*);
+            if (file.line_map != null) break file.debugLanguage();
+        } else std.dwarf.LANG.C99;
+
+        return o.builder.debugCompileUnit(
+            try o.builder.debugFile(
+                try o.builder.metadataString(comp.root_name),
+                try o.builder.metadataString(compile_unit_dir),
+            ),
+            // Don't use the version string here; LLVM misparses it when it
+            // includes the git revision.
+            try o.builder.metadataStringFmt("zig {d}.{d}.{d}", .{
+                build_options.semver.major,
+                build_options.semver.minor,
+                build_options.semver.patch,
+            }),
+            try o.builder.metadataTuple(o.debug_enums.items),
+            try o.builder.metadataTuple(o.debug_globals.items),
+            .{
+                .language = language,
+                .optimized = comp.root_mod.optimize_mode != .debug,
+            },
+        );
     }
 
     pub fn getDebugType(o: *Object, pt: Zcu.PerThread, ty: Type) Allocator.Error!Builder.Metadata {

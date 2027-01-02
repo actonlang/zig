@@ -63,6 +63,8 @@ pub const Hylo = 0x0042;
 pub const lo_user = 0x8000;
 pub const hi_user = 0xffff;
 
+/// Not a registered number.
+pub const Acton = 0xac70;
 pub const Mips_Assembler = 0x8001;
 pub const Upc = 0x8765;
 pub const HP_Bliss = 0x8003;

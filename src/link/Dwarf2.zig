@@ -1749,8 +1749,7 @@ pub fn genDebugInfoHeader(
     try dwarf.secOffset(dih_nw, dwarf.debug_abbrev.ni.unwrap().?, 0);
     const compile_unit_offset = dih_w.end;
     try dwarf.abbrevCode(dih_nw, .compile_unit);
-    // As in code from LLVM, since gdb and lldb have no support for Zig.
-    try dih_w.writeByte(DW.LANG.C99);
+    try dih_w.writeInt(u16, zcu.moduleDebugLanguage(mod), dwarf.endian);
     try dwarf.secOffset(
         dih_nw,
         dwarf.getUnit(zcu.root_mod).ptr(dwarf).debug_info_header_ni.unwrap().?,
@@ -6157,7 +6156,7 @@ pub const AbbrevCode = enum {
             .tag = .compile_unit,
             .children = true,
             .attrs = &.{
-                .{ .language, .data1 },
+                .{ .language, .data2 },
                 .{ .base_types, .ref_addr },
                 .{ .stmt_list, .sec_offset },
                 .{ .addr_base, .sec_offset },
